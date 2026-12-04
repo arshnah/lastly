@@ -1,10 +1,10 @@
 # Lastly
 
-Lastly generates dynamic SVG cards of your [ListenBrainz](https://listenbrainz.org) listening stats, built to embed straight into a GitHub README or any markdown page. Everything renders server-side as an SVG, with CDN caching and a set of color themes.
+Lastly generates dynamic SVG cards of your [ListenBrainz](https://listenbrainz.org) or [Sonosphere](https://sonosphere.fm) listening stats, built to embed straight into a GitHub README or any markdown page. Everything renders server-side as an SVG, with CDN caching and a set of color themes.
 
-It covers a live now-playing card, overall stats, top artists, tracks and albums, and recent activity. Any ListenBrainz user works, no API key needed.
+It covers a live now-playing card, overall stats, top artists, tracks and albums, and recent activity. Any ListenBrainz or Sonosphere user works, no API key needed.
 
-> Forked from [ni5arga/Lastly](https://github.com/ni5arga/lastly) (MIT). This fork moves it to ListenBrainz and adds the now-playing card, multi-account merging, the `arsh`/`arsh-light` and `git`/`git-light` themes, and a `bg` color override. Deployed at [lastly.arshnah.in](https://lastly.arshnah.in), which also has a homepage that builds the URL for you - pick a card, a username, a theme, and copy the markdown/HTML/URL out.
+> Forked from [ni5arga/Lastly](https://github.com/ni5arga/lastly) (MIT). This fork moves it to ListenBrainz and Sonosphere and adds the now-playing card, multi-account merging, the `arsh`/`arsh-light` and `git`/`git-light` themes, and a `bg` color override. Deployed at [lastly.arshnah.in](https://lastly.arshnah.in), which also has a homepage that builds the URL for you - pick a card, a username, a theme, and copy the markdown/HTML/URL out.
 
 ## API endpoints
 
@@ -33,14 +33,15 @@ Or HTML for more control (e.g. centering):
 <img src="https://lastly.arshnah.in/api/overall?username=USERNAME&theme=dracula" alt="Overall Statistics" align="center">
 ```
 
-Replace `USERNAME` with your ListenBrainz username.
+Replace `USERNAME` with your ListenBrainz username, or add `&source=sonosphere` and use your Sonosphere one.
 
 ### Query options
 
 - **`username`** *(required)*: your [ListenBrainz](https://listenbrainz.org) username. On `now-playing` and `lyrics` you can pass more than one, comma-separated, to merge accounts (see below).
+- **`source`**: `listenbrainz` (default) or `sonosphere`. Works on every card.
 - **`period`**: time range for stats. Applies to `overall`, `top-artists`, `top-tracks`, `top-albums`.
   - `overall` (default), `7day`, `1month`, `3month`, `6month`, `12month`
-  - these map to ListenBrainz's all-time, last week, last month, last quarter, last half-year and last year stats
+  - these map to the all-time, last week, last month, last quarter, last half-year and last year stats ranges
 - **`theme`**: color theme. Defaults to `default`.
   - `default`, `dark`, `light`, `arsh`, `arsh-light`, `git`, `git-light`, `dracula`, `gruvbox`, `tokyonight`, `radical`, `nord`, `catppuccin`
   - `now-playing` only also has `spotify`, `spotify-compact`, `spotify-karaoke`, `spotify-inline`, `spotify-novatorem`, `spotify-apple`, `spotify-apple-light`, `spotify-embed`, `spotify-embed-light`, layouts inspired by [spotify-github-profile](https://github.com/kittinan/spotify-github-profile)
@@ -53,9 +54,9 @@ Invalid values fall back to defaults.
 
 ### Now playing, with account merging
 
-`/api/now-playing` shows what you are playing right now, or your last listen if nothing is live, plus artist and track play counts and your total listens. Play counts come from ListenBrainz's all-time stats, so they trail by however long ago ListenBrainz last recalculated them.
+`/api/now-playing` shows what you are playing right now, or your last listen if nothing is live, plus artist and track play counts and your total listens. On ListenBrainz, play counts come from its all-time stats, so they trail by however long ago it last recalculated them. Sonosphere's are live.
 
-Cover art comes from the [Cover Art Archive](https://coverartarchive.org) for the release ListenBrainz matched the listen to. When there's no match yet, it falls back to the Spotify cover for Spotify listens, then an iTunes search.
+Cover art is Sonosphere's own for Sonosphere listens. Otherwise it comes from the [Cover Art Archive](https://coverartarchive.org) for the release the listen was matched to. When there's no match yet, it falls back to the Spotify cover for Spotify listens, then an iTunes search.
 
 Pass several usernames, comma-separated, to merge accounts into one card. It shows whichever account is currently playing, or the most recent listen across all of them, and sums the play counts and totals:
 
@@ -67,7 +68,7 @@ Set `EXCLUDE_ARTISTS` (comma-separated, substring match) to skip artists when pi
 
 ## Caching
 
-Responses are served with `Cache-Control` headers so the CDN can serve cards without re-hitting ListenBrainz on every render:
+Responses are served with `Cache-Control` headers so the CDN can serve cards without re-hitting ListenBrainz or Sonosphere on every render:
 
 - `overall`, `top-*` are cached ~6 hours
 - `recent` and `now-playing` are cached ~30 seconds, since they change often
@@ -89,7 +90,7 @@ cd lastly
 npm install
 ```
 
-3. **Configure environment** *(optional)*: ListenBrainz's read API needs no key. To skip artists on the now-playing card, create a `.env.local` in the root:
+3. **Configure environment** *(optional)*: neither ListenBrainz's nor Sonosphere's read API needs a key. To skip artists on the now-playing card, create a `.env.local` in the root:
 
 ```
 EXCLUDE_ARTISTS=Some Artist   # comma-separated
@@ -114,7 +115,7 @@ No environment variables are required.
 ```
 src/
 ├── lib/
-│   ├── listenbrainz.ts # ListenBrainz client: listens, stats, play counts, cover art (Cover Art Archive + fallbacks)
+│   ├── listenbrainz.ts # ListenBrainz-API client for ListenBrainz and Sonosphere: listens, stats, play counts, cover art
 │   ├── lyrics.ts       # lrclib.net lookup
 │   └── svg.ts      # Themes (incl. arsh/arsh-light, git/git-light), bg override, SVG building blocks, error cards, cached senders
 └── pages/

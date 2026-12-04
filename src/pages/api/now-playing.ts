@@ -1,13 +1,14 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getTheme, escapeXML, truncate, formatNumber, FONT, resolveBackground, ensureContrast, sendError, sendSvg, Theme } from '@/lib/svg';
 import {
+  parseSource,
   parseUsernames,
   getRecent,
   getListenCount,
   getPlays,
   coverArt,
   dominantColor,
-  ListenBrainzError,
+  SourceError,
   Listen,
 } from '@/lib/listenbrainz';
 
@@ -71,6 +72,7 @@ interface Data {
   artistPlays: number;
   trackPlays: number;
   total: string;
+  source: string;
 }
 
 // Wide layout. The 500 card is built around a big title and a hero cover; at
@@ -141,7 +143,7 @@ function renderWide(t: Theme, d: Data): string {
 
   const H = Math.max(y0 + rows.length * 26 + 14, ay + asz + 22);
   const head = live ? 'now playing' : 'was playing';
-  const handle = 'arshnah@listenbrainz';
+  const handle = `arshnah@${d.source}`;
   const headW = handle.length * (FS + 3) * 0.62 + 51;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" fill="none" role="img">
@@ -511,6 +513,7 @@ function pickRenderer(t: Theme): (t: Theme, d: Data) => string {
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const theme = getTheme(req.query.theme, req.query.bg, req.query.radius);
+  const src = parseSource(req.query.source);
   const coverColor = req.query.cover_color === 'true';
   const interchange = req.query.interchange === 'true';
   try {
@@ -520,8 +523,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Pull each account's recent listens + listen count in parallel; one
     // failing account (or a name that doesn't exist) doesn't sink the card.
     const [recents, counts] = await Promise.all([
-      Promise.all(users.map((u) => getRecent(u, 10).catch(() => [] as Listen[]))),
-      Promise.all(users.map((u) => getListenCount(u).catch(() => 0))),
+      Promise.all(users.map((u) => getRecent(src, u, 10).catch(() => [] as Listen[]))),
+      Promise.all(users.map((u) => getListenCount(src, u).catch(() => 0))),
     ]);
 
     // Merge: drop excluded artists, then order playing-now first, newest-first.
@@ -542,7 +545,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // the small-cover layouts don't need the 500px image
     const smallArt = ['git', 'inline', 'inline-scroll', 'embed'].includes(theme.render || '') || (!theme.render && (theme.width || 500) >= 800);
     const [plays, cover] = await Promise.all([
-      Promise.all(users.map((u, i) => getPlays(u, current, recents[i]).catch(() => ({ artist: 0, track: 0 })))),
+      Promise.all(users.map((u, i) => getPlays(src, u, current, recents[i]).catch(() => ({ artist: 0, track: 0 })))),
       coverArt(current, smallArt ? 250 : 500),
     ]);
 
@@ -556,10 +559,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const renderCurrent = interchange ? { ...current, name: current.artist || current.name, artist: current.name } : current;
 
-    const data = { current: renderCurrent, previous, art: cover.data, artistPlays, trackPlays, total: formatNumber(total) };
+    const data = { current: renderCurrent, previous, art: cover.data, artistPlays, trackPlays, total: formatNumber(total), source: src.key };
     const draw = pickRenderer(renderTheme);
     sendSvg(res, draw(renderTheme, data), 30);
   } catch (err) {
-    sendError(res, err instanceof ListenBrainzError ? err.message : 'Error fetching data from ListenBrainz', theme);
+    sendError(res, err instanceof SourceError ? err.message : `Error fetching data from ${src.label}`, theme);
   }
 }

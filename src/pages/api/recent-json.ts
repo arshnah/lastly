@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { parseUsername, getRecent, coverArtUrl, ListenBrainzError } from '@/lib/listenbrainz';
+import { parseSource, parseUsername, getRecent, coverArtUrl, SourceError } from '@/lib/listenbrainz';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -14,18 +14,21 @@ function formatDate(unix: number): string {
 // render their own UI (e.g. a native React "last played" card) instead of
 // embedding an image.
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  const src = parseSource(req.query.source);
   try {
     const user = parseUsername(req.query.username);
     if (!user) return res.status(400).json({ ok: false, error: 'username query param is required' });
 
-    const [track] = await getRecent(user, 1);
+    const [track] = await getRecent(src, user, 1);
     if (!track) return res.status(200).json({ ok: false });
 
     const url =
       track.originUrl ||
-      (track.recordingMbid
-        ? `https://musicbrainz.org/recording/${track.recordingMbid}`
-        : `https://listenbrainz.org/user/${encodeURIComponent(user)}/`);
+      (src.key === 'sonosphere'
+        ? `https://sonosphere.fm/music/${encodeURIComponent(track.artist)}/_/${encodeURIComponent(track.name)}`
+        : track.recordingMbid
+          ? `https://musicbrainz.org/recording/${track.recordingMbid}`
+          : `https://listenbrainz.org/user/${encodeURIComponent(user)}/`);
 
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=60');
     return res.status(200).json({
@@ -39,6 +42,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       date: track.listenedAt ? formatDate(track.listenedAt) : track.nowPlaying ? 'Now playing' : '',
     });
   } catch (err) {
-    return res.status(200).json({ ok: false, error: err instanceof ListenBrainzError ? err.message : 'Error fetching data from ListenBrainz' });
+    return res.status(200).json({ ok: false, error: err instanceof SourceError ? err.message : `Error fetching data from ${src.label}` });
   }
 }

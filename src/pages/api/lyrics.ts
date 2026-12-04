@@ -1,12 +1,12 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getTheme, escapeXML, truncate, FONT, resolveBackground, sendError, sendSvg, Theme } from '@/lib/svg';
-import { parseUsernames, getRecent, Listen, ListenBrainzError } from '@/lib/listenbrainz';
+import { parseSource, parseUsernames, getRecent, Listen, SourceError } from '@/lib/listenbrainz';
 import { fetchLyrics, parseSynced, currentWindow } from '@/lib/lyrics';
 
 // Mirrors now-playing.ts's card shell (flat top/bottom rules for the wide
 // arsh/git themes, rounded bordered box for the rest) so this sits in the
 // stack looking like the same card family rather than a one-off widget.
-function render(t: Theme, track: string, artist: string, lines: string[], live: boolean): string {
+function render(t: Theme, track: string, artist: string, lines: string[], live: boolean, source: string): string {
   const { defs, fill } = resolveBackground(t);
   const F = t.font || FONT;
   const W = t.width || 500;
@@ -35,7 +35,7 @@ function render(t: Theme, track: string, artist: string, lines: string[], live: 
   const shell = t.flat
     ? `<rect width="${W}" height="${H}" fill="${fill}"/>
        <line x1="${PAD}" y1="0.5" x2="${W - PAD}" y2="0.5" stroke="${t.subtitle}" stroke-opacity="0.3"/>
-       <text x="${PAD}" y="42" font-family="${F}" font-size="${FS + 3}" font-weight="700" fill="${t.section}">arshnah@listenbrainz</text>
+       <text x="${PAD}" y="42" font-family="${F}" font-size="${FS + 3}" font-weight="700" fill="${t.section}">arshnah@${source}</text>
        <text x="${W - PAD}" y="42" text-anchor="end" font-family="${F}" font-size="11" fill="${t.subtitle}">lyrics · ${escapeXML(head)}</text>`
     : `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="${t.radius ?? 16}" fill="${fill}" stroke="${t.subtitle}" stroke-opacity="0.18"/>
        <text x="${PAD}" y="38" font-family="${F}" font-size="12" font-weight="bold" letter-spacing="2" fill="${
@@ -53,11 +53,12 @@ function render(t: Theme, track: string, artist: string, lines: string[], live: 
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const theme = getTheme(req.query.theme, req.query.bg, req.query.radius);
+  const src = parseSource(req.query.source);
   try {
     const users = parseUsernames(req.query.username);
     if (!users.length) return sendError(res, 'username query param is required', theme);
 
-    const recents = await Promise.all(users.map((u) => getRecent(u, 1).catch(() => [] as Listen[])));
+    const recents = await Promise.all(users.map((u) => getRecent(src, u, 1).catch(() => [] as Listen[])));
     const current = recents
       .flat()
       .filter((t) => t && t.name)
@@ -76,7 +77,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     let lines: string[] = [];
     if (lyrics?.synced) {
-      // ListenBrainz doesn't expose playback position for the playing-now
+      // Neither source exposes playback position for the playing-now
       // track, so this shows the opening synced lines rather than a truly
       // live-synced window.
       lines = currentWindow(parseSynced(lyrics.synced), null, 6);
@@ -84,8 +85,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       lines = lyrics.plain.split('\n').filter(Boolean).slice(0, 6);
     }
 
-    sendSvg(res, render(theme, current.name, artist, lines, live), 60);
+    sendSvg(res, render(theme, current.name, artist, lines, live, src.key), 60);
   } catch (err) {
-    sendError(res, err instanceof ListenBrainzError ? err.message : 'Error fetching lyrics', theme);
+    sendError(res, err instanceof SourceError ? err.message : 'Error fetching lyrics', theme);
   }
 }

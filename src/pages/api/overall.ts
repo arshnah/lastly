@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getTheme, escapeXML, truncate, formatNumber, card, sendSvg, sendError } from '@/lib/svg';
 import {
+  parseSource,
   parseUsername,
   parsePeriod,
   getListenCount,
@@ -9,7 +10,7 @@ import {
   getTopTracks,
   getTopAlbums,
   getRecent,
-  ListenBrainzError,
+  SourceError,
 } from '@/lib/listenbrainz';
 
 function column(items: string[], x: number, labelX: number, top: number) {
@@ -24,18 +25,19 @@ function column(items: string[], x: number, labelX: number, top: number) {
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const theme = getTheme(req.query.theme, req.query.bg, req.query.radius);
+  const src = parseSource(req.query.source);
   try {
     const user = parseUsername(req.query.username);
     if (!user) return sendError(res, 'username query param is required', theme);
     const period = parsePeriod(req.query.period);
 
     const [listens, artistCount, artists, tracks, albums, recent] = await Promise.all([
-      getListenCount(user),
-      getArtistCount(user),
-      getTopArtists(user, period),
-      getTopTracks(user, period),
-      getTopAlbums(user, period),
-      getRecent(user),
+      getListenCount(src, user),
+      getArtistCount(src, user),
+      getTopArtists(src, user, period),
+      getTopTracks(src, user, period),
+      getTopAlbums(src, user, period),
+      getRecent(src, user),
     ]);
 
     const body = `
@@ -54,6 +56,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     sendSvg(res, card(660, 550, theme, body));
   } catch (err) {
-    sendError(res, err instanceof ListenBrainzError ? err.message : 'Error fetching data from ListenBrainz', theme);
+    sendError(res, err instanceof SourceError ? err.message : `Error fetching data from ${src.label}`, theme);
   }
 }

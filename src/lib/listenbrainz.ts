@@ -1,9 +1,24 @@
 import axios from 'axios';
 
-const API = 'https://api.listenbrainz.org/1';
 const TIMEOUT = 8000;
 
-export class ListenBrainzError extends Error {}
+export class SourceError extends Error {}
+
+// Both speak the ListenBrainz API for listens and stats. Sonosphere also
+// answers Last.fm-style getInfo calls, which give exact per-user play counts
+// and its own cover art.
+export const SOURCES = {
+  listenbrainz: { key: 'listenbrainz', label: 'ListenBrainz', api: 'https://api.listenbrainz.org/1' },
+  sonosphere: { key: 'sonosphere', label: 'Sonosphere', api: 'https://sonosphere.fm/1', lastfm: 'https://sonosphere.fm/2.0/' },
+} as const;
+export type SourceKey = keyof typeof SOURCES;
+export type Source = (typeof SOURCES)[SourceKey];
+
+export function parseSource(s: unknown): Source {
+  const v = Array.isArray(s) ? s[0] : s;
+  const key = typeof v === 'string' ? v.toLowerCase() : '';
+  return key in SOURCES ? SOURCES[key as SourceKey] : SOURCES.listenbrainz;
+}
 
 // The public ?period= values are kept as they've always been so existing
 // embeds keep working; each maps to the nearest ListenBrainz stats range.
@@ -55,34 +70,39 @@ class Transient extends Error {
   }
 }
 
-async function getOnce(url: string, params: Record<string, string | number>) {
+async function getOnce(src: Source, url: string, params: Record<string, string | number>) {
   const r = await axios.get(url, { params, timeout: TIMEOUT, validateStatus: () => true });
   // 204: stats exist as an endpoint but haven't been calculated for this user/range yet
   if (r.status === 204) return null;
-  if (r.status >= 200 && r.status < 300) return r.data;
+  // a bot check or maintenance page comes back as a 200 HTML page; that's
+  // "unreachable", not "no listens"
+  if (r.status >= 200 && r.status < 300) {
+    if (r.data && typeof r.data === 'object') return r.data;
+    throw new Transient();
+  }
   if (r.status === 429) {
-    // 30 requests per 10s per IP; wait out the window if it's short
+    // per-IP window (30/10s on ListenBrainz); wait it out if it's short
     const resetIn = Number(r.headers['x-ratelimit-reset-in']);
     throw new Transient(Number.isFinite(resetIn) ? Math.min(resetIn + 0.2, 4) * 1000 : 1000);
   }
   if (r.status >= 500) throw new Transient();
-  throw new ListenBrainzError(r.data?.error || `ListenBrainz returned ${r.status}`);
+  throw new SourceError(r.data?.error || `${src.label} returned ${r.status}`);
 }
 
-async function get(path: string, params: Record<string, string | number> = {}) {
-  const url = `${API}${path}`;
+async function get(src: Source, path: string, params: Record<string, string | number> = {}) {
+  const url = `${src.api}${path}`;
   try {
-    return await getOnce(url, params);
+    return await getOnce(src, url, params);
   } catch (err) {
     // one retry after a short backoff, so a transient hiccup doesn't surface
     // as zeroed-out stats
-    if (err instanceof ListenBrainzError) throw err;
+    if (err instanceof SourceError) throw err;
     await sleep(err instanceof Transient ? err.waitMs : 300);
     try {
-      return await getOnce(url, params);
+      return await getOnce(src, url, params);
     } catch (retryErr) {
-      if (retryErr instanceof ListenBrainzError) throw retryErr;
-      throw new ListenBrainzError('Could not reach ListenBrainz');
+      if (retryErr instanceof SourceError) throw retryErr;
+      throw new SourceError(`Could not reach ${src.label}`);
     }
   }
 }
@@ -91,6 +111,8 @@ const enc = encodeURIComponent;
 const norm = (s?: string | null) => (s || '').trim().toLowerCase();
 
 export interface Listen {
+  source: SourceKey;
+  user: string;
   name: string;
   // the full credit as submitted, e.g. "Don Toliver, Rema"
   artist: string;
@@ -105,10 +127,11 @@ export interface Listen {
   artistMbid?: string;
   caaReleaseMbid?: string;
   caaId?: number;
+  releaseGroupMbid?: string;
   originUrl?: string;
 }
 
-function toListen(raw: any, nowPlaying: boolean): Listen | null {
+function toListen(src: Source, user: string, raw: any, nowPlaying: boolean): Listen | null {
   const m = raw?.track_metadata;
   if (!m?.track_name) return null;
   const info = m.additional_info || {};
@@ -118,6 +141,8 @@ function toListen(raw: any, nowPlaying: boolean): Listen | null {
   const durationMs = Number(info.duration_ms) || (Number(info.duration) ? Number(info.duration) * 1000 : undefined);
 
   return {
+    source: src.key,
+    user,
     name: m.track_name,
     artist: m.artist_name || '',
     primaryArtist: credit?.artist_credit_name || artistNames[0] || m.artist_name || '',
@@ -129,36 +154,37 @@ function toListen(raw: any, nowPlaying: boolean): Listen | null {
     artistMbid: credit?.artist_mbid || map.artist_mbids?.[0] || info.artist_mbids?.[0] || undefined,
     caaReleaseMbid: map.caa_release_mbid || info.release_mbid || undefined,
     caaId: Number(map.caa_id) || undefined,
+    releaseGroupMbid: map.release_group_mbid || info.release_group_mbid || undefined,
     originUrl: typeof info.origin_url === 'string' && /^https?:\/\//.test(info.origin_url) ? info.origin_url : undefined,
   };
 }
 
-export async function getPlayingNow(user: string): Promise<Listen | null> {
-  const d = await get(`/user/${enc(user)}/playing-now`);
-  return toListen(d?.payload?.listens?.[0], true);
+export async function getPlayingNow(src: Source, user: string): Promise<Listen | null> {
+  const d = await get(src, `/user/${enc(user)}/playing-now`);
+  return toListen(src, user, d?.payload?.listens?.[0], true);
 }
 
-export async function getListens(user: string, count: number): Promise<Listen[]> {
-  const d = await get(`/user/${enc(user)}/listens`, { count });
+export async function getListens(src: Source, user: string, count: number): Promise<Listen[]> {
+  const d = await get(src, `/user/${enc(user)}/listens`, { count });
   const raw: any[] = d?.payload?.listens ?? [];
-  return raw.map((l) => toListen(l, false)).filter((l): l is Listen => Boolean(l));
+  return raw.map((l) => toListen(src, user, l, false)).filter((l): l is Listen => Boolean(l));
 }
 
 // What's playing right now (if anything) followed by the latest listens.
-export async function getRecent(user: string, limit = 5): Promise<Listen[]> {
-  const [now, listens] = await Promise.all([getPlayingNow(user).catch(() => null), getListens(user, limit)]);
+export async function getRecent(src: Source, user: string, limit = 5): Promise<Listen[]> {
+  const [now, listens] = await Promise.all([getPlayingNow(src, user).catch(() => null), getListens(src, user, limit)]);
   return (now ? [now, ...listens] : listens).slice(0, limit);
 }
 
-export async function getListenCount(user: string): Promise<number> {
-  const d = await get(`/user/${enc(user)}/listen-count`);
+export async function getListenCount(src: Source, user: string): Promise<number> {
+  const d = await get(src, `/user/${enc(user)}/listen-count`);
   return Number(d?.payload?.count) || 0;
 }
 
 type StatKind = 'artists' | 'recordings' | 'releases';
 
-async function stats(user: string, kind: StatKind, range: string, count: number, offset = 0) {
-  const d = await get(`/stats/user/${enc(user)}/${kind}`, { range, count, offset });
+async function stats(src: Source, user: string, kind: StatKind, range: string, count: number, offset = 0) {
+  const d = await get(src, `/stats/user/${enc(user)}/${kind}`, { range, count, offset });
   return d?.payload ?? null;
 }
 
@@ -170,8 +196,8 @@ export interface TopItem {
 // Listens matched to MusicBrainz and ones that aren't come back as separate
 // rows with the same name, so the same artist can sit in the top 5 twice.
 // Ask for extra rows, fold same-named ones together, re-rank.
-async function top(user: string, kind: StatKind, period: Period, limit: number, pick: (r: any) => TopItem) {
-  const p = await stats(user, kind, RANGES[period], limit * 4);
+async function top(src: Source, user: string, kind: StatKind, period: Period, limit: number, pick: (r: any) => TopItem) {
+  const p = await stats(src, user, kind, RANGES[period], limit * 4);
   const merged = new Map<string, TopItem & { plays: number }>();
   for (const row of p?.[kind] ?? []) {
     const item = pick(row);
@@ -187,37 +213,39 @@ async function top(user: string, kind: StatKind, period: Period, limit: number, 
     .map(({ name, artist }) => ({ name, artist }));
 }
 
-export function getTopArtists(user: string, period: Period, limit = 5): Promise<TopItem[]> {
-  return top(user, 'artists', period, limit, (a) => ({ name: a.artist_name }));
+export function getTopArtists(src: Source, user: string, period: Period, limit = 5): Promise<TopItem[]> {
+  return top(src, user, 'artists', period, limit, (a) => ({ name: a.artist_name }));
 }
 
-export function getTopTracks(user: string, period: Period, limit = 5): Promise<TopItem[]> {
-  return top(user, 'recordings', period, limit, (r) => ({ name: r.track_name, artist: r.artist_name }));
+export function getTopTracks(src: Source, user: string, period: Period, limit = 5): Promise<TopItem[]> {
+  return top(src, user, 'recordings', period, limit, (r) => ({ name: r.track_name, artist: r.artist_name }));
 }
 
-export function getTopAlbums(user: string, period: Period, limit = 5): Promise<TopItem[]> {
-  return top(user, 'releases', period, limit, (r) => ({ name: r.release_name, artist: r.artist_name }));
+export function getTopAlbums(src: Source, user: string, period: Period, limit = 5): Promise<TopItem[]> {
+  return top(src, user, 'releases', period, limit, (r) => ({ name: r.release_name, artist: r.artist_name }));
 }
 
-export async function getArtistCount(user: string): Promise<number> {
-  const p = await stats(user, 'artists', 'all_time', 1);
+export async function getArtistCount(src: Source, user: string): Promise<number> {
+  const p = await stats(src, user, 'artists', 'all_time', 1);
   return Number(p?.total_artist_count) || 0;
 }
 
 // ListenBrainz has no "how often has this user played X" lookup, so play
 // counts come from the user's all-time artist/recording stats. Those are
 // recomputed at most daily, so pages are kept per warm instance for a while.
+// (Sonosphere answers that lookup directly; see sonosphereTrack below.)
 const STATS_TTL = 6 * 60 * 60 * 1000;
 const PAGE = 1000;
 const MAX_PAGES = 5;
 const statsCache = new Map<string, { at: number; value: Promise<any> }>();
 
 function allTime(user: string, kind: StatKind, offset = 0): Promise<any> {
+  const src = SOURCES.listenbrainz;
   const key = `${norm(user)}|${kind}|${offset}`;
   const hit = statsCache.get(key);
   if (hit && Date.now() - hit.at < STATS_TTL) return hit.value;
   if (statsCache.size > 200) statsCache.clear();
-  const value = stats(user, kind, 'all_time', PAGE, offset);
+  const value = stats(src, user, kind, 'all_time', PAGE, offset);
   value.catch(() => statsCache.delete(key));
   statsCache.set(key, { at: Date.now(), value });
   return value;
@@ -245,7 +273,15 @@ function trackPlays(entries: any[], l: Listen): number {
 // `recent` are listens already fetched for the card. Any newer than the stats
 // window are added on top, so a song played since the last recalculation
 // doesn't sit at 0.
-export async function getPlays(user: string, l: Listen, recent: Listen[] = []): Promise<{ artist: number; track: number }> {
+export async function getPlays(src: Source, user: string, l: Listen, recent: Listen[] = []): Promise<{ artist: number; track: number }> {
+  if (src.key === 'sonosphere') {
+    const [artist, track] = await Promise.all([
+      sonosphereArtistPlays(user, l.primaryArtist || l.artist),
+      sonosphereTrack(l.primaryArtist || l.artist, l.name, user),
+    ]);
+    return { artist, track: track.plays };
+  }
+
   const [artists, first] = await Promise.all([
     allTime(user, 'artists').catch(() => null),
     allTime(user, 'recordings').catch(() => null),
@@ -272,6 +308,41 @@ export async function getPlays(user: string, l: Listen, recent: Listen[] = []): 
     artist: sum((artists?.artists ?? []).filter((a: any) => isArtist(a.artist_mbid, a.artist_name))) + newArtist.length,
     track: trackPlays(recordings, l) + newTrack.length,
   };
+}
+
+// ---------- Sonosphere's Last.fm-style lookups ----------
+
+const lookupCache = new Map<string, { at: number; value: Promise<any> }>();
+
+// Errors (unknown track, method not supported) come back as { error, message }
+// and just mean "nothing here", so they resolve to null rather than throw.
+function lastfmCall(params: Record<string, string>): Promise<any> {
+  const key = JSON.stringify(params);
+  const hit = lookupCache.get(key);
+  if (hit && Date.now() - hit.at < 30_000) return hit.value;
+  if (lookupCache.size > 100) lookupCache.clear();
+  const value = axios
+    .get(SOURCES.sonosphere.lastfm, { params: { ...params, format: 'json' }, timeout: TIMEOUT })
+    .then(({ data }) => (data?.error ? null : data))
+    .catch(() => null);
+  lookupCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+async function sonosphereArtistPlays(user: string, artist: string): Promise<number> {
+  if (!artist) return 0;
+  const d = await lastfmCall({ method: 'artist.getinfo', artist, username: user });
+  return Number(d?.artist?.stats?.userplaycount) || 0;
+}
+
+async function sonosphereTrack(artist: string, track: string, user: string): Promise<{ plays: number; image?: string }> {
+  if (!artist || !track) return { plays: 0 };
+  const d = await lastfmCall({ method: 'track.getinfo', artist, track, username: user });
+  const images: any[] = d?.track?.album?.image ?? [];
+  const src: string | undefined = images.map((i) => i?.['#text']).find((u) => typeof u === 'string' && u);
+  // its image proxy serves 1200px by default; ?s=small is a 300px webp
+  const image = src ? `${src.replace(/^http:/, 'https:').split('?')[0]}?s=small` : undefined;
+  return { plays: Number(d?.track?.userplaycount) || 0, image };
 }
 
 // ---------- images ----------
@@ -327,12 +398,18 @@ export async function dominantColor(url?: string): Promise<string | null> {
 
 // Cover Art Archive, from the release ListenBrainz matched the listen to.
 // With a caa_id the image's archive.org path is known, which skips a redirect.
+// Sonosphere only gives a release group, which the archive also covers.
 export function caaUrl(l: Listen, size: 250 | 500 = 500): string | undefined {
   const mbid = l.caaReleaseMbid;
-  if (!mbid) return undefined;
+  if (!mbid) return l.releaseGroupMbid ? `https://coverartarchive.org/release-group/${l.releaseGroupMbid}/front-${size}` : undefined;
   return l.caaId
     ? `https://archive.org/download/mbid-${mbid}/mbid-${mbid}-${l.caaId}_thumb${size}.jpg`
     : `https://coverartarchive.org/release/${mbid}/front-${size}`;
+}
+
+async function ownArt(l: Listen): Promise<string | undefined> {
+  if (l.source !== 'sonosphere') return undefined;
+  return (await sonosphereTrack(l.primaryArtist || l.artist, l.name, l.user)).image;
 }
 
 async function spotifyArt(originUrl?: string): Promise<string | undefined> {
@@ -360,10 +437,14 @@ async function itunesArt(artist: string, album?: string, track?: string): Promis
   }
 }
 
-// Brand-new releases often aren't matched to MusicBrainz yet, so when there's
-// no Cover Art Archive image this falls back to the Spotify cover for Spotify
-// listens, then an iTunes search.
+// Sonosphere's own cover first for its listens. Then the Cover Art Archive.
+// Brand-new releases often aren't matched to MusicBrainz yet, so after that
+// it falls back to the Spotify cover for Spotify listens, then an iTunes search.
 export async function coverArt(l: Listen, size: 250 | 500 = 500): Promise<{ url?: string; data: string | null }> {
+  const own = await ownArt(l);
+  const ownData = await inlineImage(own);
+  if (ownData) return { url: own, data: ownData };
+
   const caa = caaUrl(l, size);
   const caaData = await inlineImage(caa);
   if (caaData) return { url: caa, data: caaData };
@@ -374,5 +455,5 @@ export async function coverArt(l: Listen, size: 250 | 500 = 500): Promise<{ url?
 
 // URL only, no download: for the JSON endpoint, where the client loads it.
 export async function coverArtUrl(l: Listen): Promise<string | null> {
-  return caaUrl(l) || (await spotifyArt(l.originUrl)) || (await itunesArt(l.primaryArtist || l.artist, l.album, l.name)) || null;
+  return (await ownArt(l)) || caaUrl(l) || (await spotifyArt(l.originUrl)) || (await itunesArt(l.primaryArtist || l.artist, l.album, l.name)) || null;
 }

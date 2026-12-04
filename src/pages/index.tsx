@@ -14,6 +14,11 @@ type EndpointId = (typeof ENDPOINTS)[number]["id"];
 const THEMES = ["default", "dark", "light", "arsh", "arsh-light", "git", "git-light", "dracula", "gruvbox", "tokyonight", "radical", "nord", "catppuccin"];
 const NOW_PLAYING_THEMES = ["spotify", "spotify-compact", "spotify-karaoke", "spotify-inline", "spotify-novatorem", "spotify-apple", "spotify-embed"];
 
+const SOURCES = [
+  { value: "listenbrainz", label: "ListenBrainz" },
+  { value: "sonosphere", label: "Sonosphere" },
+];
+
 const PERIODS = [
   { value: "overall", label: "Overall" },
   { value: "7day", label: "7 days" },
@@ -56,20 +61,23 @@ export default function Home() {
   const [theme, setTheme] = useState("git");
   const [bg, setBg] = useState("");
   const [period, setPeriod] = useState("overall");
+  const [source, setSource] = useState("listenbrainz");
   const [outputType, setOutputType] = useState<"markdown" | "html" | "url">("markdown");
   const [copyState, setCopyState] = useState("Copy");
 
   const meta = ENDPOINTS.find((e) => e.id === endpoint)!;
+  const sourceLabel = SOURCES.find((s) => s.value === source)!.label;
 
   const url = useMemo(() => {
     const params = new URLSearchParams();
     if (username) params.set("username", username);
+    if (source !== "listenbrainz") params.set("source", source);
     params.set("theme", theme);
     if (/^[0-9a-fA-F]{3,8}$/.test(bg)) params.set("bg", bg);
     if (meta.needsPeriod) params.set("period", period);
     const qs = params.toString();
     return `${ORIGIN_URL}/api/${endpoint}${qs ? `?${qs}` : ""}`;
-  }, [ORIGIN_URL, endpoint, username, theme, bg, period, meta.needsPeriod]);
+  }, [ORIGIN_URL, endpoint, username, source, theme, bg, period, meta.needsPeriod]);
 
   const copyContent = {
     markdown: `![${meta.label}](${url})`,
@@ -80,7 +88,7 @@ export default function Home() {
   return (
     <>
       <Head>
-        <title>lastly — ListenBrainz stats cards</title>
+        <title>lastly — ListenBrainz &amp; Sonosphere stats cards</title>
       </Head>
       <main
         style={{
@@ -98,7 +106,7 @@ export default function Home() {
         <div style={{ width: "100%", maxWidth: 640 }}>
           <p style={{ fontSize: 28, fontWeight: 600, margin: "0 0 6px" }}>&#127925; lastly</p>
           <p style={{ color: "#9a9aa8", fontSize: 14, margin: "0 0 20px" }}>
-            ListenBrainz stats as an embeddable SVG card, for a GitHub README or anywhere else that takes an image URL.
+            ListenBrainz or Sonosphere stats as an embeddable SVG card, for a GitHub README or anywhere else that takes an image URL.
           </p>
 
           {!username ? (
@@ -119,7 +127,7 @@ export default function Home() {
                 marginBottom: 20,
               }}
             >
-              Enter a ListenBrainz username to preview the card
+              Enter a {sourceLabel} username to preview the card
             </div>
           ) : (
             <img
@@ -171,7 +179,7 @@ export default function Home() {
                   style={inputStyle}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="your-listenbrainz-username"
+                  placeholder={`your-${source}-username`}
                 />
               </div>
 
@@ -206,14 +214,26 @@ export default function Home() {
               )}
             </div>
 
-            <div>
-              <label style={labelStyle}>Background Color (hex, optional)</label>
-              <input
-                style={inputStyle}
-                value={bg}
-                onChange={(e) => setBg(e.target.value.replace(/^#/, ""))}
-                placeholder="1a2a3a"
-              />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div>
+                <label style={labelStyle}>Source</label>
+                <select value={source} onChange={(e) => setSource(e.target.value)} style={inputStyle}>
+                  {SOURCES.map((s) => (
+                    <option key={s.value} value={s.value} style={{ background: "#12121a" }}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={labelStyle}>Background Color (hex, optional)</label>
+                <input
+                  style={inputStyle}
+                  value={bg}
+                  onChange={(e) => setBg(e.target.value.replace(/^#/, ""))}
+                  placeholder="1a2a3a"
+                />
+              </div>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>

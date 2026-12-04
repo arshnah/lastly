@@ -55,7 +55,7 @@ export function parseSynced(lrc: string): Array<{ time: number; text: string }> 
   return lines;
 }
 
-// Windows the lyric lines around a playback position. ListenBrainz's playing-now
+// Windows the lyric lines around a playback position. Playing-now
 // entries don't expose an elapsed time, so `elapsedSeconds` is usually null -
 // in that case this just returns the opening lines instead of a synced window.
 export function currentWindow(

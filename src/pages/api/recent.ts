@@ -1,14 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getTheme, escapeXML, truncate, card, sendSvg, sendError } from '@/lib/svg';
-import { parseUsername, getRecent, ListenBrainzError } from '@/lib/listenbrainz';
+import { parseSource, parseUsername, getRecent, SourceError } from '@/lib/listenbrainz';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const theme = getTheme(req.query.theme, req.query.bg, req.query.radius);
+  const src = parseSource(req.query.source);
   try {
     const user = parseUsername(req.query.username);
     if (!user) return sendError(res, 'username query param is required', theme);
 
-    const recent = await getRecent(user);
+    const recent = await getRecent(src, user);
 
     const rows = recent
       .map((t, i) => {
@@ -27,6 +28,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     sendSvg(res, card(500, 200, theme, body), 300);
   } catch (err) {
-    sendError(res, err instanceof ListenBrainzError ? err.message : 'Error fetching data from ListenBrainz', theme);
+    sendError(res, err instanceof SourceError ? err.message : `Error fetching data from ${src.label}`, theme);
   }
 }
