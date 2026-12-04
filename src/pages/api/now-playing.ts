@@ -2,52 +2,27 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getTheme, escapeXML, truncate, formatNumber, FONT, resolveBackground, ensureContrast, sendError, sendSvg, Theme } from '@/lib/svg';
 import {
   parseUsernames,
-  getUserInfo,
-  getRecentTracks,
-  getArtistPlays,
-  getTrackPlays,
-  fetchAvatar,
+  getRecent,
+  getListenCount,
+  getPlays,
+  coverArt,
   dominantColor,
-  LastfmError,
-  RecentTrack,
-} from '@/lib/lastfm';
-
-const LASTFM_PLACEHOLDER = '2a96cbd8b46e442fc41c2b86b821562f';
+  ListenBrainzError,
+  Listen,
+} from '@/lib/listenbrainz';
 
 // Artists to skip when picking the current/previous track (e.g. the kirtan that
-// auto-runs). Comma-separated substring match via LASTFM_EXCLUDE_ARTISTS.
+// auto-runs). Comma-separated substring match via EXCLUDE_ARTISTS.
 function isExcluded(artist?: string): boolean {
   const a = (artist || '').toLowerCase();
-  return (process.env.LASTFM_EXCLUDE_ARTISTS || 'Bhai Satvinder Singh Ji')
+  return (process.env.EXCLUDE_ARTISTS || 'Bhai Satvinder Singh Ji')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean)
     .some((x) => a.includes(x));
 }
 
-const trackKey = (t: RecentTrack) => `${t.name}|${t.artist?.['#text'] || ''}`.toLowerCase();
-
-function albumArt(images?: RecentTrack['image']): string | undefined {
-  if (!Array.isArray(images)) return undefined;
-  const url = images[3]?.['#text'] || images[2]?.['#text'];
-  if (!url || url.includes(LASTFM_PLACEHOLDER)) return undefined;
-  return url;
-}
-
-// Last.fm frequently has no cover for non-Western tracks (bollywood especially),
-// so fall back to iTunes artwork when its own image is missing or won't load.
-async function itunesArt(artist: string, album?: string, track?: string): Promise<string | undefined> {
-  const term = `${artist} ${album || track || ''}`.trim();
-  if (!term) return undefined;
-  try {
-    const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=1`, { signal: AbortSignal.timeout(6000) });
-    const d = await r.json();
-    const art: string | undefined = d?.results?.[0]?.artworkUrl100;
-    return art ? art.replace('100x100bb', '600x600bb') : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const trackKey = (t: Listen) => `${t.name}|${t.artist || ''}`.toLowerCase();
 
 function line(artist: string, extra: string | undefined, max: number): string {
   const full = extra ? `${artist || 'Unknown Artist'} • ${extra}` : artist || 'Unknown Artist';
@@ -90,8 +65,8 @@ function miniEqualizer(x: number, baseline: number, color: string): string {
 }
 
 interface Data {
-  current: RecentTrack;
-  previous?: RecentTrack;
+  current: Listen;
+  previous?: Listen;
   art: string | null;
   artistPlays: number;
   trackPlays: number;
@@ -105,7 +80,7 @@ interface Data {
 // that wandered in.
 function renderWide(t: Theme, d: Data): string {
   const { defs, fill } = resolveBackground(t);
-  const live = Boolean(d.current['@attr']?.nowplaying);
+  const live = Boolean(d.current.nowPlaying);
   const accent = t.accent || '#e5342b';
   const F = t.font || FONT;
 
@@ -121,10 +96,10 @@ function renderWide(t: Theme, d: Data): string {
   const textRight = ax - 24;
   const capFor = (x: number) => Math.max(8, Math.floor((textRight - x) / CW));
 
-  const artist = d.current.artist?.['#text'] || 'Unknown Artist';
-  const album = d.current.album?.['#text'] || '';
+  const artist = d.current.artist || 'Unknown Artist';
+  const album = d.current.album || '';
   const prev = d.previous
-    ? `${d.previous.name} · ${d.previous.artist?.['#text'] || ''}`.replace(/ · $/, '')
+    ? `${d.previous.name} · ${d.previous.artist || ''}`.replace(/ · $/, '')
     : '';
 
   const rows: Array<[string, string, string]> = [];
@@ -166,7 +141,8 @@ function renderWide(t: Theme, d: Data): string {
 
   const H = Math.max(y0 + rows.length * 26 + 14, ay + asz + 22);
   const head = live ? 'now playing' : 'was playing';
-  const headW = (14 + 7) * CW + 16;
+  const handle = 'arshnah@listenbrainz';
+  const headW = handle.length * (FS + 3) * 0.62 + 51;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" fill="none" role="img">
   ${defs}
@@ -181,7 +157,7 @@ function renderWide(t: Theme, d: Data): string {
   </style>
   <rect width="${W}" height="${H}" fill="${fill}"/>
   <line x1="${PAD}" y1="0.5" x2="${W - PAD}" y2="0.5" stroke="${t.subtitle}" stroke-opacity="0.3"/>
-  <text x="${PAD}" y="46" class="hd">arshnah@lastfm</text>
+  <text x="${PAD}" y="46" class="hd">${handle}</text>
   <text x="${W - PAD}" y="46" text-anchor="end" class="u">${head}</text>
   <line x1="${PAD + headW}" y1="41" x2="${W - PAD - head.length * 6.6 - 14}" y2="41" stroke="${t.subtitle}" stroke-opacity="0.3"/>
   ${artwork}
@@ -195,9 +171,9 @@ function renderSpotifyVertical(t: Theme, d: Data, opts: { bars: boolean; karaoke
   const PAD = 10;
   const coverSize = W - PAD * 2;
   const F = t.font || FONT;
-  const live = Boolean(d.current['@attr']?.nowplaying);
+  const live = Boolean(d.current.nowPlaying);
   const accent = t.accent || t.section;
-  const artist = d.current.artist?.['#text'] || 'Unknown Artist';
+  const artist = d.current.artist || 'Unknown Artist';
   const song = d.current.name;
   const textWidth = coverSize - 20;
   const textX = PAD + 10;
@@ -255,9 +231,9 @@ function renderSpotifyInline(t: Theme, d: Data, size: number): string {
   const W = t.width || (size >= 80 ? 420 : 360);
   const PAD = 16;
   const F = t.font || FONT;
-  const live = Boolean(d.current['@attr']?.nowplaying);
+  const live = Boolean(d.current.nowPlaying);
   const accent = t.accent || t.section;
-  const artist = d.current.artist?.['#text'] || 'Unknown Artist';
+  const artist = d.current.artist || 'Unknown Artist';
   const song = d.current.name;
   const H = size + PAD * 2;
   const tx = PAD + size + 14;
@@ -292,9 +268,9 @@ function renderSpotifyApple(t: Theme, d: Data): string {
   const PAD = 24;
   const coverSize = W - PAD * 2;
   const F = t.font || FONT;
-  const live = Boolean(d.current['@attr']?.nowplaying);
+  const live = Boolean(d.current.nowPlaying);
   const accent = t.accent || '#fc3c44';
-  const artist = d.current.artist?.['#text'] || 'Unknown Artist';
+  const artist = d.current.artist || 'Unknown Artist';
   const song = d.current.name;
   const songCap = textCap(coverSize, 18, 'bold');
   const artistCap = textCap(coverSize, 15, 'regular');
@@ -345,9 +321,9 @@ function renderSpotifyEmbed(t: Theme, d: Data): string {
   const PAD = 16;
   const size = 120;
   const F = t.font || FONT;
-  const live = Boolean(d.current['@attr']?.nowplaying);
+  const live = Boolean(d.current.nowPlaying);
   const accent = t.accent || '#1db954';
-  const artist = d.current.artist?.['#text'] || 'Unknown Artist';
+  const artist = d.current.artist || 'Unknown Artist';
   const song = d.current.name;
   const tx = PAD + size + 16;
   const textLimit = W - PAD - tx;
@@ -384,7 +360,7 @@ function renderSpotifyEmbed(t: Theme, d: Data): string {
 
 function renderGit(t: Theme, d: Data): string {
   const { defs, fill } = resolveBackground(t);
-  const live = Boolean(d.current['@attr']?.nowplaying);
+  const live = Boolean(d.current.nowPlaying);
   const accent = t.accent || t.section;
   const F = t.font || FONT;
   const W = t.width || 500;
@@ -395,7 +371,7 @@ function renderGit(t: Theme, d: Data): string {
   const ay = (H - asz) / 2;
   const textLimit = ax - PAD - 14;
 
-  const artist = d.current.artist?.['#text'] || 'Unknown Artist';
+  const artist = d.current.artist || 'Unknown Artist';
   const song = d.current.name;
   const titleCap = textCap(textLimit, 16, 'bold');
   const artistCap = textCap(textLimit, 12.5, 'regular');
@@ -418,7 +394,7 @@ function renderGit(t: Theme, d: Data): string {
 
   const footerText = d.previous
     ? `Previously: ${d.previous.name} — ${formatNumber(d.artistPlays)} artist plays · ${formatNumber(d.trackPlays)} track plays`
-    : `${formatNumber(d.artistPlays)} artist plays · ${formatNumber(d.trackPlays)} track plays · ${d.total} scrobbles`;
+    : `${formatNumber(d.artistPlays)} artist plays · ${formatNumber(d.trackPlays)} track plays · ${d.total} listens`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" fill="none" role="img">
   ${defs}
@@ -436,7 +412,7 @@ function renderGit(t: Theme, d: Data): string {
 
 function render(t: Theme, d: Data): string {
   const { defs, fill } = resolveBackground(t);
-  const live = Boolean(d.current['@attr']?.nowplaying);
+  const live = Boolean(d.current.nowPlaying);
   const accent = t.accent || '#e5342b';
   const F = t.font || FONT;
   const hasArt = Boolean(d.art);
@@ -485,14 +461,14 @@ function render(t: Theme, d: Data): string {
 
   const previousCap = textCap(textWidth, 11.5, 'regular');
   const previousText = d.previous
-    ? `Previously — ${d.previous.name} · ${d.previous.artist?.['#text'] || ''}`
+    ? `Previously — ${d.previous.name} · ${d.previous.artist || ''}`
     : '';
   const previousClip = clip('cPrev', PAD, H - 58, textWidth, 18);
   const previous = d.previous
     ? `${previousClip.def}<text x="${PAD}" y="${H - 44}" font-family="${F}" font-size="11.5" fill="${subtleColor}"${previousClip.attr}>${escapeXML(truncate(previousText, previousCap))}</text>`
     : '';
 
-  const stats = `${formatNumber(d.artistPlays)} artist plays   ·   ${formatNumber(d.trackPlays)} track plays   ·   ${d.total} scrobbles`;
+  const stats = `${formatNumber(d.artistPlays)} artist plays   ·   ${formatNumber(d.trackPlays)} track plays   ·   ${d.total} listens`;
   const statsCap = textCap(textWidth, 10.5, 'regular');
   const statsClip = clip('cStats', PAD, H - 32, textWidth, 16);
 
@@ -504,7 +480,7 @@ function render(t: Theme, d: Data): string {
   ${background}
   ${header}
   <text x="${PAD}" y="${H - 90}" font-family="${F}" font-size="24" font-weight="bold" fill="${titleColor}"${titleClip.attr}>${escapeXML(truncate(d.current.name, titleCap))}</text>
-  <text x="${PAD}" y="${H - 66}" font-family="${F}" font-size="14" fill="${itemColor}"${lineClip.attr}>${escapeXML(line(d.current.artist?.['#text'], d.current.album?.['#text'], lineCap))}</text>
+  <text x="${PAD}" y="${H - 66}" font-family="${F}" font-size="14" fill="${itemColor}"${lineClip.attr}>${escapeXML(line(d.current.artist, d.current.album, lineCap))}</text>
   ${previous}
   <text x="${PAD}" y="${H - 20}" font-family="${F}" font-size="10.5" fill="${subtleColor}"${statsClip.attr}>${escapeXML(truncate(stats, statsCap))}</text>
 </svg>`;
@@ -541,58 +517,49 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const users = parseUsernames(req.query.username);
     if (!users.length) return sendError(res, 'username query param is required', theme);
 
-    // Pull each account's recent tracks + info in parallel; one failing account
-    // doesn't sink the card.
-    const [recents, infos] = await Promise.all([
-      Promise.all(users.map((u) => getRecentTracks(u, 3).catch(() => [] as RecentTrack[]))),
-      Promise.all(users.map((u) => getUserInfo(u).catch(() => null))),
+    // Pull each account's recent listens + listen count in parallel; one
+    // failing account (or a name that doesn't exist) doesn't sink the card.
+    const [recents, counts] = await Promise.all([
+      Promise.all(users.map((u) => getRecent(u, 10).catch(() => [] as Listen[]))),
+      Promise.all(users.map((u) => getListenCount(u).catch(() => 0))),
     ]);
 
-    // Merge: drop excluded artists, then order nowplaying-first, newest-first.
+    // Merge: drop excluded artists, then order playing-now first, newest-first.
     const merged = recents
       .flat()
-      .filter((t) => t && t.name && !isExcluded(t.artist?.['#text']))
+      .filter((t) => t && t.name && !isExcluded(t.artist))
       .sort((a, b) => {
-        const an = a['@attr']?.nowplaying ? 1 : 0;
-        const bn = b['@attr']?.nowplaying ? 1 : 0;
+        const an = a.nowPlaying ? 1 : 0;
+        const bn = b.nowPlaying ? 1 : 0;
         if (an !== bn) return bn - an;
-        return (Number(b.date?.uts) || 0) - (Number(a.date?.uts) || 0);
+        return (b.listenedAt || 0) - (a.listenedAt || 0);
       });
 
     const current = merged[0];
     if (!current) return sendError(res, 'No recent tracks found', theme);
     const previous = merged.find((t) => trackKey(t) !== trackKey(current));
 
-    const artist = current.artist?.['#text'] || '';
-    const [artistPlaysArr, trackPlaysArr] = await Promise.all([
-      Promise.all(users.map((u) => getArtistPlays(u, artist))),
-      Promise.all(users.map((u) => getTrackPlays(u, artist, current.name))),
+    // the small-cover layouts don't need the 500px image
+    const smallArt = ['git', 'inline', 'inline-scroll', 'embed'].includes(theme.render || '') || (!theme.render && (theme.width || 500) >= 800);
+    const [plays, cover] = await Promise.all([
+      Promise.all(users.map((u, i) => getPlays(u, current, recents[i]).catch(() => ({ artist: 0, track: 0 })))),
+      coverArt(current, smallArt ? 250 : 500),
     ]);
 
-    // prefer Last.fm's own cover, fall back to iTunes if it's missing or dead
-    let artUrl = albumArt(current.image);
-    let art = await fetchAvatar(artUrl);
-    if (!art) {
-      artUrl = await itunesArt(artist, current.album?.['#text'], current.name);
-      art = artUrl ? await fetchAvatar(artUrl) : null;
-    }
-
-    const artistPlays = artistPlaysArr.reduce((a, b) => a + b, 0);
-    const trackPlays = trackPlaysArr.reduce((a, b) => a + b, 0);
-    const total = infos.reduce((sum, i) => sum + (Number(i?.playcount) || 0), 0);
+    const artistPlays = plays.reduce((sum, p) => sum + p.artist, 0);
+    const trackPlays = plays.reduce((sum, p) => sum + p.track, 0);
+    const total = counts.reduce((sum, c) => sum + c, 0);
 
     const renderTheme = coverColor
-      ? { ...theme, accent: ensureContrast((await dominantColor(artUrl)) || theme.accent || theme.section) }
+      ? { ...theme, accent: ensureContrast((await dominantColor(cover.url)) || theme.accent || theme.section) }
       : theme;
 
-    const renderCurrent = interchange
-      ? { ...current, name: artist || current.name, artist: { ...current.artist, '#text': current.name } }
-      : current;
+    const renderCurrent = interchange ? { ...current, name: current.artist || current.name, artist: current.name } : current;
 
-    const data = { current: renderCurrent, previous, art, artistPlays, trackPlays, total: formatNumber(total) };
+    const data = { current: renderCurrent, previous, art: cover.data, artistPlays, trackPlays, total: formatNumber(total) };
     const draw = pickRenderer(renderTheme);
     sendSvg(res, draw(renderTheme, data), 30);
   } catch (err) {
-    sendError(res, err instanceof LastfmError ? err.message : 'Error fetching data from Last.fm', theme);
+    sendError(res, err instanceof ListenBrainzError ? err.message : 'Error fetching data from ListenBrainz', theme);
   }
 }

@@ -133,14 +133,6 @@ export function resolveBackground(t: Theme): { defs: string; fill: string } {
   };
 }
 
-export function avatar(base64: string | null, cx: number, cy: number, r: number): string {
-  if (!base64) return '';
-  const id = `clip_${cx}_${cy}`;
-  return `<clipPath id="${id}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="#ffffff"/>
-    <image href="${base64}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" clip-path="url(#${id})" preserveAspectRatio="xMidYMid slice"/>`;
-}
-
 export function card(width: number, height: number, t: Theme, body: string): string {
   const { defs, fill } = resolveBackground(t);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" role="img">

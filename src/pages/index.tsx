@@ -3,7 +3,7 @@ import Head from "next/head";
 
 const ENDPOINTS = [
   { id: "now-playing", label: "Now Playing", needsPeriod: false, multiUser: true, desc: "Currently (or most recently) playing track. Give a comma-separated list of usernames to merge multiple accounts into one card." },
-  { id: "recent", label: "Recent Tracks", needsPeriod: false, multiUser: false, desc: "Last 5 scrobbled tracks." },
+  { id: "recent", label: "Recent Tracks", needsPeriod: false, multiUser: false, desc: "Last 5 listens." },
   { id: "overall", label: "Full Stats", needsPeriod: true, multiUser: false, desc: "Top artists, tracks, albums, and recent tracks in a single card." },
   { id: "top-artists", label: "Top Artists", needsPeriod: true, multiUser: false, desc: "Top 5 artists for the period." },
   { id: "top-tracks", label: "Top Tracks", needsPeriod: true, multiUser: false, desc: "Top 5 tracks for the period." },
@@ -72,15 +72,15 @@ export default function Home() {
   }, [ORIGIN_URL, endpoint, username, theme, bg, period, meta.needsPeriod]);
 
   const copyContent = {
-    markdown: `![Last.fm ${meta.label}](${url})`,
-    html: `<img src="${url}" alt="Last.fm ${meta.label}" />`,
+    markdown: `![${meta.label}](${url})`,
+    html: `<img src="${url}" alt="${meta.label}" />`,
     url,
   };
 
   return (
     <>
       <Head>
-        <title>lastly — Last.fm stats cards</title>
+        <title>lastly — ListenBrainz stats cards</title>
       </Head>
       <main
         style={{
@@ -98,7 +98,7 @@ export default function Home() {
         <div style={{ width: "100%", maxWidth: 640 }}>
           <p style={{ fontSize: 28, fontWeight: 600, margin: "0 0 6px" }}>&#127925; lastly</p>
           <p style={{ color: "#9a9aa8", fontSize: 14, margin: "0 0 20px" }}>
-            Last.fm stats as an embeddable SVG card, for a GitHub README or anywhere else that takes an image URL.
+            ListenBrainz stats as an embeddable SVG card, for a GitHub README or anywhere else that takes an image URL.
           </p>
 
           {!username ? (
@@ -119,7 +119,7 @@ export default function Home() {
                 marginBottom: 20,
               }}
             >
-              Enter a Last.fm username to preview the card
+              Enter a ListenBrainz username to preview the card
             </div>
           ) : (
             <img
@@ -171,7 +171,7 @@ export default function Home() {
                   style={inputStyle}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="your-lastfm-username"
+                  placeholder="your-listenbrainz-username"
                 />
               </div>
 

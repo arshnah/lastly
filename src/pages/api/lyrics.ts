@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getTheme, escapeXML, truncate, FONT, resolveBackground, sendError, sendSvg, Theme } from '@/lib/svg';
-import { parseUsernames, getRecentTracks, RecentTrack, LastfmError } from '@/lib/lastfm';
+import { parseUsernames, getRecent, Listen, ListenBrainzError } from '@/lib/listenbrainz';
 import { fetchLyrics, parseSynced, currentWindow } from '@/lib/lyrics';
 
 // Mirrors now-playing.ts's card shell (flat top/bottom rules for the wide
@@ -35,7 +35,7 @@ function render(t: Theme, track: string, artist: string, lines: string[], live: 
   const shell = t.flat
     ? `<rect width="${W}" height="${H}" fill="${fill}"/>
        <line x1="${PAD}" y1="0.5" x2="${W - PAD}" y2="0.5" stroke="${t.subtitle}" stroke-opacity="0.3"/>
-       <text x="${PAD}" y="42" font-family="${F}" font-size="${FS + 3}" font-weight="700" fill="${t.section}">arshnah@lastfm</text>
+       <text x="${PAD}" y="42" font-family="${F}" font-size="${FS + 3}" font-weight="700" fill="${t.section}">arshnah@listenbrainz</text>
        <text x="${W - PAD}" y="42" text-anchor="end" font-family="${F}" font-size="11" fill="${t.subtitle}">lyrics · ${escapeXML(head)}</text>`
     : `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="${t.radius ?? 16}" fill="${fill}" stroke="${t.subtitle}" stroke-opacity="0.18"/>
        <text x="${PAD}" y="38" font-family="${F}" font-size="12" font-weight="bold" letter-spacing="2" fill="${
@@ -57,18 +57,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const users = parseUsernames(req.query.username);
     if (!users.length) return sendError(res, 'username query param is required', theme);
 
-    const recents = await Promise.all(users.map((u) => getRecentTracks(u, 1).catch(() => [] as RecentTrack[])));
-    const current = recents.flat().find((t) => t && t.name);
+    const recents = await Promise.all(users.map((u) => getRecent(u, 1).catch(() => [] as Listen[])));
+    const current = recents
+      .flat()
+      .filter((t) => t && t.name)
+      .sort((a, b) => Number(b.nowPlaying) - Number(a.nowPlaying) || (b.listenedAt || 0) - (a.listenedAt || 0))[0];
     if (!current) return sendError(res, 'No recent tracks found', theme);
 
-    const artist = current.artist?.['#text'] || '';
-    const live = Boolean(current['@attr']?.nowplaying);
+    const artist = current.artist || '';
+    const live = current.nowPlaying;
 
-    const lyrics = await fetchLyrics(artist, current.name, current.album?.['#text']);
+    const lyrics = await fetchLyrics(
+      current.primaryArtist || artist,
+      current.name,
+      current.album,
+      current.durationMs ? current.durationMs / 1000 : undefined,
+    );
 
     let lines: string[] = [];
     if (lyrics?.synced) {
-      // Last.fm doesn't expose playback position for the currently-playing
+      // ListenBrainz doesn't expose playback position for the playing-now
       // track, so this shows the opening synced lines rather than a truly
       // live-synced window.
       lines = currentWindow(parseSynced(lyrics.synced), null, 6);
@@ -78,6 +86,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     sendSvg(res, render(theme, current.name, artist, lines, live), 60);
   } catch (err) {
-    sendError(res, err instanceof LastfmError ? err.message : 'Error fetching lyrics', theme);
+    sendError(res, err instanceof ListenBrainzError ? err.message : 'Error fetching lyrics', theme);
   }
 }

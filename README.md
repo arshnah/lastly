@@ -1,21 +1,22 @@
 # Lastly
 
-Lastly generates dynamic SVG cards of your Last.fm listening stats, built to embed straight into a GitHub README or any markdown page. Everything renders server-side as an SVG, with CDN caching and a set of color themes.
+Lastly generates dynamic SVG cards of your [ListenBrainz](https://listenbrainz.org) listening stats, built to embed straight into a GitHub README or any markdown page. Everything renders server-side as an SVG, with CDN caching and a set of color themes.
 
-It covers a live now-playing card, overall stats, top artists, tracks and albums, and recent activity. Any Last.fm user works.
+It covers a live now-playing card, overall stats, top artists, tracks and albums, and recent activity. Any ListenBrainz user works, no API key needed.
 
-> Forked from [ni5arga/Lastly](https://github.com/ni5arga/lastly) (MIT). This fork adds the now-playing card, multi-account merging, the `arsh`/`arsh-light` and `git`/`git-light` themes, and a `bg` color override. Deployed at [lastly.arshnah.in](https://lastly.arshnah.in), which also has a homepage that builds the URL for you - pick a card, a username, a theme, and copy the markdown/HTML/URL out.
+> Forked from [ni5arga/Lastly](https://github.com/ni5arga/lastly) (MIT). This fork moves it to ListenBrainz and adds the now-playing card, multi-account merging, the `arsh`/`arsh-light` and `git`/`git-light` themes, and a `bg` color override. Deployed at [lastly.arshnah.in](https://lastly.arshnah.in), which also has a homepage that builds the URL for you - pick a card, a username, a theme, and copy the markdown/HTML/URL out.
 
 ## API endpoints
 
 | Endpoint           | Description                                              |
 | ------------------ | ------------------------------------------------------- |
-| `/api/now-playing` | Live now-playing or last scrobble, with play counts     |
+| `/api/now-playing` | Live now-playing or last listen, with play counts       |
 | `/api/overall`     | Overall listening statistics                            |
 | `/api/top-artists` | Top artists                                             |
 | `/api/top-tracks`  | Top tracks                                               |
 | `/api/top-albums`  | Top albums                                               |
 | `/api/recent`      | Recently played                                         |
+| `/api/recent-json` | Latest listen as JSON                                   |
 | `/api/lyrics`      | Lyrics for the current/last track, via lrclib.net        |
 
 ## Embedding
@@ -32,13 +33,14 @@ Or HTML for more control (e.g. centering):
 <img src="https://lastly.arshnah.in/api/overall?username=USERNAME&theme=dracula" alt="Overall Statistics" align="center">
 ```
 
-Replace `USERNAME` with your Last.fm username.
+Replace `USERNAME` with your ListenBrainz username.
 
 ### Query options
 
-- **`username`** *(required)*: your [Last.fm](https://www.last.fm) username. On `now-playing` you can pass more than one, comma-separated, to merge accounts (see below).
+- **`username`** *(required)*: your [ListenBrainz](https://listenbrainz.org) username. On `now-playing` and `lyrics` you can pass more than one, comma-separated, to merge accounts (see below).
 - **`period`**: time range for stats. Applies to `overall`, `top-artists`, `top-tracks`, `top-albums`.
   - `overall` (default), `7day`, `1month`, `3month`, `6month`, `12month`
+  - these map to ListenBrainz's all-time, last week, last month, last quarter, last half-year and last year stats
 - **`theme`**: color theme. Defaults to `default`.
   - `default`, `dark`, `light`, `arsh`, `arsh-light`, `git`, `git-light`, `dracula`, `gruvbox`, `tokyonight`, `radical`, `nord`, `catppuccin`
   - `now-playing` only also has `spotify`, `spotify-compact`, `spotify-karaoke`, `spotify-inline`, `spotify-novatorem`, `spotify-apple`, `spotify-apple-light`, `spotify-embed`, `spotify-embed-light`, layouts inspired by [spotify-github-profile](https://github.com/kittinan/spotify-github-profile)
@@ -51,19 +53,21 @@ Invalid values fall back to defaults.
 
 ### Now playing, with account merging
 
-`/api/now-playing` shows what you are playing right now, or your last scrobble if nothing is live, plus artist and track play counts and your total scrobbles.
+`/api/now-playing` shows what you are playing right now, or your last listen if nothing is live, plus artist and track play counts and your total listens. Play counts come from ListenBrainz's all-time stats, so they trail by however long ago ListenBrainz last recalculated them.
 
-Pass several usernames, comma-separated, to merge accounts into one card. It shows whichever account is currently playing, or the most recent scrobble across all of them, and sums the play counts and totals:
+Cover art comes from the [Cover Art Archive](https://coverartarchive.org) for the release ListenBrainz matched the listen to. When there's no match yet, it falls back to the Spotify cover for Spotify listens, then an iTunes search.
+
+Pass several usernames, comma-separated, to merge accounts into one card. It shows whichever account is currently playing, or the most recent listen across all of them, and sums the play counts and totals:
 
 ```
 ![Now Playing](https://lastly.arshnah.in/api/now-playing?username=account_one,account_two&theme=arsh)
 ```
 
-Set `LASTFM_EXCLUDE_ARTISTS` (comma-separated, substring match) to skip artists when picking the current track. Useful for hiding something that auto-plays.
+Set `EXCLUDE_ARTISTS` (comma-separated, substring match) to skip artists when picking the current track. Useful for hiding something that auto-plays.
 
 ## Caching
 
-Responses are served with `Cache-Control` headers so the CDN can serve cards without re-hitting Last.fm on every render:
+Responses are served with `Cache-Control` headers so the CDN can serve cards without re-hitting ListenBrainz on every render:
 
 - `overall`, `top-*` are cached ~6 hours
 - `recent` and `now-playing` are cached ~30 seconds, since they change often
@@ -85,11 +89,10 @@ cd lastly
 npm install
 ```
 
-3. **Configure environment**: create a `.env.local` in the root:
+3. **Configure environment** *(optional)*: ListenBrainz's read API needs no key. To skip artists on the now-playing card, create a `.env.local` in the root:
 
 ```
-LASTFM_API_KEY=your_lastfm_api_key
-LASTFM_EXCLUDE_ARTISTS=Some Artist   # optional, comma-separated
+EXCLUDE_ARTISTS=Some Artist   # comma-separated
 ```
 
 4. **Run the development server**:
@@ -102,24 +105,27 @@ Open <http://localhost:3000> with your browser to view the project.
 
 ## Deploy with Vercel
 
-Deploy to Vercel and set the `LASTFM_API_KEY` environment variable during setup.
+No environment variables are required.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Farshnah%2Flastly&env=LASTFM_API_KEY)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Farshnah%2Flastly)
 
 ## Project structure
 
 ```
 src/
 ├── lib/
-│   ├── lastfm.ts   # Last.fm API client: typed fetchers, parseUsernames, timeouts, avatar handling
+│   ├── listenbrainz.ts # ListenBrainz client: listens, stats, play counts, cover art (Cover Art Archive + fallbacks)
+│   ├── lyrics.ts       # lrclib.net lookup
 │   └── svg.ts      # Themes (incl. arsh/arsh-light, git/git-light), bg override, SVG building blocks, error cards, cached senders
 └── pages/
     ├── _app.tsx    # loads Space Grotesk + JetBrains Mono, per grain's spine rule
     ├── index.tsx   # the homepage - builds the URL, live preview, markdown/HTML/URL copy tabs
     └── api/
         ├── now-playing.ts   # live card, merges multiple accounts
+        ├── lyrics.ts
         ├── overall.ts
         ├── recent.ts
+        ├── recent-json.ts
         ├── top-albums.ts
         ├── top-artists.ts
         └── top-tracks.ts
